@@ -36,6 +36,14 @@ internal sealed class ChangeTracker
     // Remember what was already reported at the edge of the watermark.
     private readonly Dictionary<string, DateTimeOffset> _seen = new(StringComparer.Ordinal);
     private string? _albumSignature;
+    // New uploads whose thumbnails Immich hasn't made yet, and when they were first seen.
+    private readonly Dictionary<string, DateTimeOffset> _waitingForThumbnail = new(StringComparer.Ordinal);
+
+    /// <summary>How long to hold back a new photo while Immich makes its thumbnail.</summary>
+    public static TimeSpan ThumbnailWait { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>An upload changed again within this long counts as new (Immich touches it while processing).</summary>
+    private static readonly TimeSpan NewUploadWindow = TimeSpan.FromMinutes(10);
 
     public DateTimeOffset? Watermark => _watermark;
 
@@ -44,6 +52,7 @@ internal sealed class ChangeTracker
         _watermark = null;
         _seen.Clear();
         _albumSignature = null;
+        _waitingForThumbnail.Clear();
     }
 
     /// <summary>Returns what changed since the previous call, or null if nothing did.</summary>
@@ -88,12 +97,45 @@ internal sealed class ChangeTracker
         foreach (var old in _seen.Where(kv => kv.Value < keepAfter).Select(kv => kv.Key).ToList())
             _seen.Remove(old);
 
-        if (fresh.Count == 0 && !batch.More && !albumsChanged) return null;
+        // Hold back brand-new photos until Immich has made their thumbnails, so Explorer doesn't
+        // show (and remember) a blank icon. Check on the held ones each time.
+        var now = batch.ServerTime ?? DateTimeOffset.UtcNow;
+        var report = new List<Asset>();
+        foreach (var a in fresh)
+        {
+            if (IsNewUpload(a) && !a.IsTrashed && a.Thumbhash == null)
+                _waitingForThumbnail.TryAdd(a.Id, now);
+            else
+            {
+                _waitingForThumbnail.Remove(a.Id);
+                report.Add(a);
+            }
+        }
+        foreach (var (id, since0) in _waitingForThumbnail.ToList())
+        {
+            if (report.Any(r => r.Id == id)) continue;
+            Asset? current = null;
+            try { current = await client.GetAssetAsync(id, ct); }
+            catch (ImmichApiException) { _waitingForThumbnail.Remove(id); continue; } // deleted meanwhile
+            if (current.Thumbhash != null || now - since0 >= ThumbnailWait)
+            {
+                _waitingForThumbnail.Remove(id);
+                report.Add(current);
+            }
+        }
+
+        if (report.Count == 0 && !batch.More && !albumsChanged) return null;
 
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var a in fresh) folders.Add(VirtualTree.MonthFolderPath(a.LocalDateTime));
-        if (fresh.Count > 0) folders.Add(VirtualTree.AllPhotosFolder);
-        // Trashing or restoring a photo doesn't always change an album's count or date, so look at albums too.
-        return new ChangeSet(batch.More, folders, albumsChanged || fresh.Count > 0, fresh.Count, albumsChanged);
+        foreach (var a in report) folders.Add(VirtualTree.MonthFolderPath(a.LocalDateTime));
+        if (report.Count > 0) folders.Add(VirtualTree.AllPhotosFolder);
+        // A new upload only lands in albums whose count and date change, and each album folder's own
+        // signature catches that, so only those get listed again. Trash, restore and edits don't always
+        // change an album's count or date, so for those look at every album.
+        var allAlbums = report.Any(a => a.IsTrashed || !IsNewUpload(a));
+        return new ChangeSet(batch.More, folders, allAlbums, report.Count, albumsChanged);
     }
+
+    private static bool IsNewUpload(Asset a) =>
+        a.CreatedAt is { } created && a.UpdatedAt - created < NewUploadWindow;
 }

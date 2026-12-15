@@ -224,6 +224,8 @@ internal sealed class TrayApp : ApplicationContext, ISettingsHost
         }
     }
 
+    public string LiveStatusText => Manager.LiveStatusText;
+
     public async Task UpdateNowAsync(IWin32Window? owner)
     {
         try

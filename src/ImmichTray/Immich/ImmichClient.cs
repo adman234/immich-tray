@@ -385,6 +385,8 @@ public sealed class ImmichClient : IImmichClient, IDisposable
             Visibility = Str(a, "visibility") ?? "timeline",
             LivePhotoVideoId = Str(a, "livePhotoVideoId"),
             Checksum = Str(a, "checksum"),
+            CreatedAt = Date(a, "createdAt"),
+            Thumbhash = Str(a, "thumbhash"),
         };
     }
 

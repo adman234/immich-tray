@@ -4,7 +4,7 @@ A small fake Immich server (v3.3 search API) for testing Immich Tray without a r
     python tools/mock-immich/mock_immich.py --media <folder of .jpg files> [--port 2283] [--page-size 1000]
 
 API key: "test-key". Only the endpoints Immich Tray uses are implemented.
-Add/remove assets while it runs with:  POST /mock/add?month=2026-10[&count=N][&name=X]  /  POST /mock/delete?id=<uuid>
+Add/remove assets while it runs with:  POST /mock/add?month=2026-10[&count=N][&name=X][&thumb_delay=S]  /  POST /mock/delete?id=<uuid>
   POST /mock/trash?id=<uuid>  /  POST /mock/album-add?album=<name>&id=<uuid>
 Slow down original downloads (like a busy server) with --kbps N or POST /mock/speed?kbps=N (0 = no limit).
 """
@@ -56,12 +56,13 @@ def touch(a):
 
 
 def add_asset(n, name, taken, *, kind="IMAGE", owner=ME, favorite=False, visibility="timeline",
-              trashed=False, live_video=None, size_known=True, offset_hours=-5):
+              trashed=False, live_video=None, size_known=True, offset_hours=-5, uploaded=None, thumb_at=None):
     media = MEDIA[n % len(MEDIA)] if kind == "IMAGE" else b"\x00\x00\x00\x18ftypmp42" + os.urandom(200_000)
     aid = uid(n)
     ASSETS[aid] = dict(
         id=aid, name=name, taken=taken, kind=kind, owner=owner, favorite=favorite, visibility=visibility,
         trashed=trashed, live=live_video, size_known=size_known, data=media, offset=offset_hours,
+        uploaded=uploaded or taken, thumb_at=thumb_at,
     )
     touch(ASSETS[aid])
     return aid
@@ -107,10 +108,11 @@ def to_dto(a, with_exif=True):
     d = dict(
         id=a["id"], ownerId=a["owner"], originalFileName=a["name"], type=a["kind"],
         fileCreatedAt=iso(a["taken"]), fileModifiedAt=iso(a["taken"]), localDateTime=iso(local_dt(a)),
-        createdAt=iso(a["taken"]), updatedAt=a["updated"], isFavorite=a["favorite"], isArchived=a["visibility"] == "archive",
+        createdAt=iso(a["uploaded"]), updatedAt=a["updated"], isFavorite=a["favorite"], isArchived=a["visibility"] == "archive",
         isTrashed=a["trashed"], isOffline=False, isEdited=False, visibility=a["visibility"],
         livePhotoVideoId=a["live"], checksum="x", duration=None, hasMetadata=True, height=100, width=100,
-        originalPath="/x", thumbhash=None,
+        originalPath="/x",
+        thumbhash=None if a["thumb_at"] and dt.datetime.now(dt.timezone.utc) < a["thumb_at"] else "mock",
     )
     if with_exif:
         d["exifInfo"] = {"fileSizeInByte": len(a["data"]) if a["size_known"] else None}
@@ -273,7 +275,11 @@ class Handler(BaseHTTPRequestHandler):
                     for _ in range(int(q.get("count", "1"))):
                         n = 10_000 + len(ASSETS)
                         name = q.get("name", f"NEW_{n}.JPG")
-                        ids.append(add_asset(n, name, dt.datetime(y, mo, 20, 15) - dt.timedelta(minutes=len(ids))))
+                        now = dt.datetime.now(dt.timezone.utc)
+                        # Like a real upload: uploaded now, thumbnails ready thumb_delay seconds later.
+                        ids.append(add_asset(n, name, dt.datetime(y, mo, 20, 15) - dt.timedelta(minutes=len(ids)),
+                                             uploaded=now.replace(tzinfo=None),
+                                             thumb_at=now + dt.timedelta(seconds=float(q.get("thumb_delay", "0")))))
                     return self.send_json({"id": ids[0], "ids": ids})
                 if u.path == "/mock/delete":
                     ASSETS.pop(q["id"], None)

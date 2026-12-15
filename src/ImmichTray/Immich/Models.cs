@@ -21,6 +21,10 @@ public sealed record Asset
     public string Visibility { get; init; } = "timeline";
     public string? LivePhotoVideoId { get; init; }
     public string? Checksum { get; init; }
+    /// <summary>When the file was uploaded to Immich.</summary>
+    public DateTimeOffset? CreatedAt { get; init; }
+    /// <summary>Set once Immich has made the thumbnails; null right after an upload.</summary>
+    public string? Thumbhash { get; init; }
 }
 
 public sealed record Album(string Id, string Name, string OwnerId, int AssetCount, DateTimeOffset UpdatedAt, DateTimeOffset? LastModifiedAssetTimestamp);

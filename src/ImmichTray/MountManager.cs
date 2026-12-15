@@ -24,9 +24,32 @@ internal sealed class MountManager : IDisposable
     private readonly object _pendingLock = new();
     private ChangeSet? _pending;
     private CancellationTokenSource? _quickCts;
+    private LiveSocket? _live;
+    private volatile TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>How often the quick change check asks Immich what changed.</summary>
     public static TimeSpan QuickCheckInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// While the live connection is up the check still runs this often, as a safety net for anything
+    /// it doesn't announce (album edits) or missed while it reconnected.
+    /// </summary>
+    public static TimeSpan LiveSafetyInterval { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>Wait this long after a live event before checking, so a burst of uploads is one check.</summary>
+    public static TimeSpan LiveSettle { get; set; } = TimeSpan.FromSeconds(1);
+
+    public LiveState LiveState => _live?.State ?? LiveState.Off;
+
+    /// <summary>One line for the settings window about the live connection.</summary>
+    public string LiveStatusText => !Settings.LiveUpdates ? "Off: checking every 15 seconds." : LiveState switch
+    {
+        LiveState.Connected => "Connected: new photos show up within a few seconds.",
+        LiveState.Refused => "Not available: Immich only allows this for API keys with All access, so the app checks every 15 seconds instead.",
+        LiveState.Down => "Not connected right now; checking every 15 seconds until it reconnects.",
+        LiveState.Connecting => "Connecting...",
+        _ => "Starts when the folder is mounted.",
+    };
 
     public MountManager(AppSettings settings)
     {
@@ -347,6 +370,15 @@ internal sealed class MountManager : IDisposable
         StopQuickChecks();
         _quickCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
         _ = QuickCheckLoopAsync(_quickCts.Token);
+        if (Settings.LiveUpdates && _client != null)
+        {
+            var live = new LiveSocket(_client.BaseUrl, Settings.ApiKey);
+            live.Changed += _ => Wake();
+            live.Connected += Wake; // catch up on anything missed while it was down
+            live.StateChanged += _ => Changed?.Invoke();
+            _live = live;
+            live.Start();
+        }
     }
 
     private void StopQuickChecks()
@@ -354,18 +386,36 @@ internal sealed class MountManager : IDisposable
         _quickCts?.Cancel();
         _quickCts?.Dispose();
         _quickCts = null;
+        _live?.Dispose();
+        _live = null;
     }
+
+    /// <summary>Runs the quick check now instead of at the next tick.</summary>
+    private void Wake() => _wake.TrySetResult();
 
     private async Task QuickCheckLoopAsync(CancellationToken ct)
     {
         var failures = 0;
         while (!ct.IsCancellationRequested)
         {
-            try { await Task.Delay(QuickCheckInterval, ct); }
+            var woken = false;
+            try
+            {
+                var wake = _wake.Task;
+                var interval = LiveState == LiveState.Connected ? LiveSafetyInterval : QuickCheckInterval;
+                await Task.WhenAny(Task.Delay(interval, ct), wake);
+                ct.ThrowIfCancellationRequested();
+                if (wake.IsCompleted)
+                {
+                    woken = true;
+                    await Task.Delay(LiveSettle, ct);
+                    _wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+            }
             catch (OperationCanceledException) { return; }
 
             var client = _client;
-            if (!Settings.QuickChecks || client == null || _sync == null || State != MountState.Mounted) continue;
+            if (!(Settings.QuickChecks || woken) || client == null || _sync == null || State != MountState.Mounted) continue;
             try
             {
                 var changes = await _tracker.CheckAsync(client, Settings.Views.Albums, ct);
@@ -480,6 +530,7 @@ internal sealed class MountManager : IDisposable
             }
             else
             {
+                if (old.LiveUpdates != updated.LiveUpdates) StartQuickChecks();
                 await RefreshAsync(force: contentChanged);
             }
         }

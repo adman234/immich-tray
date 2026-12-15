@@ -2,7 +2,7 @@
 
 Your [Immich](https://immich.app) photo library as a folder in Windows Explorer, like OneDrive or Google Drive for desktop.
 
-Photos show up with their real names, sizes and dates, but take no disk space until you open them. Opening a photo downloads it from your Immich server on the spot. Thumbnails come straight from Immich, so browsing a folder doesn't download the full photos. New photos show up within about 15 seconds of reaching Immich.
+Photos show up with their real names, sizes and dates, but take no disk space until you open them. Opening a photo downloads it from your Immich server on the spot. Thumbnails come straight from Immich, so browsing a folder doesn't download the full photos. New photos show up within about 15 seconds of reaching Immich, or within a few seconds with live updates (see below).
 
 - **Read-only.** Nothing you do in the folder changes your Immich library. Deleting, renaming and moving are blocked.
 - Uses the same built-in Windows feature as OneDrive (the Cloud Files API). No drivers, no admin rights.
@@ -75,9 +75,9 @@ Nothing is loaded up front. There are three layers:
 2. **Thumbnails** are fetched only for what Explorer shows on screen. Windows caches them.
 3. **Full photos and videos** download only when you open or copy them, and are freed again as described under [Disk space](#disk-space).
 
-Every 15 seconds the app asks Immich one small question: "which photos changed since last time?" (uploads, edits, favorites, trash and restore all count), plus a look at the album list. Only the folders those photos belong to are listed again. Every few minutes (5 by default) it also re-checks every folder you've opened, using cheap change checks (photo counts per month, album update times). Photos a partner adds, or albums someone else adds to, show up on that regular re-check.
+Every 15 seconds the app asks Immich one small question: "which photos changed since last time?" (uploads, edits, favorites, trash and restore all count), plus a look at the album list. Only the folders those photos belong to are listed again: for a new upload that's Recent, its month, and only the albums whose photo count changed. A brand-new photo is held back until Immich has made its thumbnail (up to 2 minutes), so Explorer never shows it with a blank icon. Every few minutes (5 by default) it also re-checks every folder you've opened, using cheap change checks (photo counts per month, album update times). Photos a partner adds, or albums someone else adds to, show up on that regular re-check.
 
-Immich also has a live connection for instant updates, but it only accepts API keys with the **All** permission, so this app doesn't use it.
+**Live updates** (on by default, in Settings): Immich has a live connection that announces uploads the moment their thumbnails are ready, and the app listens to it so new photos show up within a few seconds. Immich only accepts API keys with the **All** permission there. With a narrower key Immich refuses it once, the app says so in Settings, and it keeps using the 15-second checks. While the live connection is up, the regular check still runs every 60 seconds (and right after each reconnect) to catch anything it missed. Note that an **All** key could also change or delete things in Immich; the app itself still only reads.
 
 ## Good to know
 

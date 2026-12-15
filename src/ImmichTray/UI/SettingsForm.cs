@@ -12,6 +12,8 @@ internal interface ISettingsHost
     Updater Updater { get; }
     Task ApplySettingsAsync(AppSettings updated);
     Task UpdateNowAsync(IWin32Window? owner);
+    /// <summary>One line about the live connection to Immich.</summary>
+    string LiveStatusText => "";
 }
 
 /// <summary>The settings window. Built in code (no designer) so it scales cleanly with DPI.</summary>
@@ -35,6 +37,7 @@ internal sealed class SettingsForm : Form
     private readonly RadioButton _mountManual = new() { Text = "Only when I choose Mount in the tray menu", AutoSize = true };
     private readonly NumericUpDown _refresh = new() { Minimum = 1, Maximum = 1440, Width = 70 };
     private readonly CheckBox _quick = new() { Text = "Show new and changed photos within about 15 seconds", AutoSize = true };
+    private readonly CheckBox _liveUpdates = new() { Text = "Live updates: show new uploads within a few seconds", AutoSize = true };
     private readonly CheckBox _freeUnused = new() { Text = "Free up photos I haven't opened in", AutoSize = true };
     private readonly NumericUpDown _freeDays = new() { Minimum = 1, Maximum = 3650, Width = 70 };
     private readonly CheckBox _limit = new() { Text = "Limit downloaded files to", AutoSize = true };
@@ -153,6 +156,14 @@ internal sealed class SettingsForm : Form
         Margin = new Padding(3, 10, 3, 3),
     };
 
+    private string LiveNote()
+    {
+        var status = _app.LiveStatusText;
+        return "Live updates need an API key with All access (Immich allows nothing narrower for it). " +
+               "With any other key the app checks every 15 seconds instead." +
+               (status.Length > 0 ? " Now: " + status : "");
+    }
+
     private static Label Note(string text) => new()
     {
         Text = text, AutoSize = true, MaximumSize = new Size(540, 0), ForeColor = SystemColors.GrayText,
@@ -218,6 +229,8 @@ internal sealed class SettingsForm : Form
 
         col.Controls.Add(Heading("Check for new photos"));
         col.Controls.Add(_quick);
+        col.Controls.Add(_liveUpdates);
+        col.Controls.Add(Note(LiveNote()));
         col.Controls.Add(Row(new Label { Text = "Also re-check every open folder every" }, _refresh, new Label { Text = "minutes" }));
         col.Controls.Add(Note("Only folders you have opened are checked. Albums other people add to show up on the regular re-check. \"Refresh now\" in the tray menu checks right away."));
 
@@ -304,6 +317,7 @@ internal sealed class SettingsForm : Form
         _mountManual.Checked = _settings.MountMode == MountMode.Manual;
         _refresh.Value = Math.Clamp(_settings.RefreshMinutes, 1, 1440);
         _quick.Checked = _settings.QuickChecks;
+        _liveUpdates.Checked = _settings.LiveUpdates;
         _freeUnused.Checked = _settings.FreeUnusedEnabled;
         _freeDays.Value = Math.Clamp(_settings.FreeUnusedDays, 1, 3650);
         _limit.Checked = _settings.CacheLimitEnabled;
@@ -339,6 +353,7 @@ internal sealed class SettingsForm : Form
         s.MountMode = _mountReachable.Checked ? MountMode.WhenReachable : _mountManual.Checked ? MountMode.Manual : MountMode.AppStart;
         s.RefreshMinutes = (int)_refresh.Value;
         s.QuickChecks = _quick.Checked;
+        s.LiveUpdates = _liveUpdates.Checked;
         s.FreeUnusedEnabled = _freeUnused.Checked;
         s.FreeUnusedDays = (int)_freeDays.Value;
         s.CacheLimitEnabled = _limit.Checked;

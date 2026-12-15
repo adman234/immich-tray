@@ -64,6 +64,9 @@ public sealed class AppSettings
     /// <summary>Check Immich every few seconds for new, changed and trashed photos.</summary>
     public bool QuickChecks { get; set; } = true;
 
+    /// <summary>Listen to Immich's live connection for uploads (needs an API key with All access).</summary>
+    public bool LiveUpdates { get; set; } = true;
+
     /// <summary>Free downloaded photos that haven't been opened for this many days.</summary>
     public bool FreeUnusedEnabled { get; set; } = true;
     public int FreeUnusedDays { get; set; } = 30;
