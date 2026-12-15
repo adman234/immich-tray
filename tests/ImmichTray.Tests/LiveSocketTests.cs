@@ -98,7 +98,7 @@ public class LiveSocketTests
     }
 
     [Fact]
-    public async Task KeyWithoutAllAccessIsRefusedAndNotRetried()
+    public async Task KeyWithoutAllAccessIsRefused()
     {
         var sessions = 0;
         using var server = new FakeSocketServer(async ws =>
@@ -119,5 +119,30 @@ public class LiveSocketTests
         await Task.Delay(1500);
         Assert.Equal(LiveState.Refused, live.State);
         Assert.Equal(1, sessions);
+    }
+
+    [Fact]
+    public async Task RefusedKeyIsAskedAgainLater()
+    {
+        // The key's permissions can be raised to All in Immich without the key changing.
+        var sessions = 0;
+        using var server = new FakeSocketServer(async ws =>
+        {
+            var n = Interlocked.Increment(ref sessions);
+            await Send(ws, """0{"sid":"s1","pingInterval":25000,"pingTimeout":20000}""");
+            await Receive(ws);
+            await Send(ws, """40{"sid":"n1"}""");
+            if (n == 1)
+            {
+                await Send(ws, """42["error","unauthorized"]""");
+                await Send(ws, "41");
+            }
+            await Task.Delay(10_000);
+        });
+
+        using var live = new LiveSocket(server.BaseUrl, "key") { RefusedRetry = TimeSpan.FromSeconds(1) };
+        live.Start();
+        await Until(() => live.State == LiveState.Connected);
+        Assert.Equal(2, sessions);
     }
 }

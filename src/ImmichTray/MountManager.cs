@@ -45,7 +45,7 @@ internal sealed class MountManager : IDisposable
     public string LiveStatusText => !Settings.LiveUpdates ? "Off: checking every 15 seconds." : LiveState switch
     {
         LiveState.Connected => "Connected: new photos show up within a few seconds.",
-        LiveState.Refused => "Not available: Immich only allows this for API keys with All access, so the app checks every 15 seconds instead.",
+        LiveState.Refused => "Not available: Immich only allows this for API keys with All access, so the app checks every 15 seconds instead (and asks again every 10 minutes).",
         LiveState.Down => "Not connected right now; checking every 15 seconds until it reconnects.",
         LiveState.Connecting => "Connecting...",
         _ => "Starts when the folder is mounted.",
@@ -237,7 +237,8 @@ internal sealed class MountManager : IDisposable
             _provider = null;
             _sync = null;
             MountedPath = null;
-            if (path != null) RemoveFolder(path);
+            // Deleting thousands of placeholders takes a while: keep the window responsive.
+            if (path != null) await Task.Run(() => RemoveFolder(path));
             if (Settings.MountMode == MountMode.Manual && Settings.ManualMounted)
             {
                 Settings.ManualMounted = false;
@@ -492,7 +493,9 @@ internal sealed class MountManager : IDisposable
     public async Task ApplySettingsAsync(AppSettings updated)
     {
         var old = Settings;
-        var connectionChanged = AppSettings.NormalizeUrl(old.ServerUrl) != AppSettings.NormalizeUrl(updated.ServerUrl) || old.ApiKey != updated.ApiKey;
+        var urlChanged = AppSettings.NormalizeUrl(old.ServerUrl) != AppSettings.NormalizeUrl(updated.ServerUrl);
+        var keyChanged = old.ApiKey != updated.ApiKey;
+        var connectionChanged = urlChanged || keyChanged;
         var folderChanged = !string.Equals(Path.GetFullPath(old.MountFolder).TrimEnd('\\'), Path.GetFullPath(updated.MountFolder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
         var contentChanged = old.ContentFingerprint != updated.ContentFingerprint;
         var wasMounted = _provider?.IsConnected == true;
@@ -502,11 +505,15 @@ internal sealed class MountManager : IDisposable
         Settings = updated;
         SettingsStore.Save(updated);
 
+        // A new key for the same account (rotated, or given more access) keeps the folder as it is.
+        // Only a different server or account starts the folder over.
+        var startOver = false;
         if (connectionChanged || _client == null)
         {
             ResetClient();
-            if (connectionChanged)
+            if (connectionChanged && !(!urlChanged && await IsSameAccountAsync()))
             {
+                startOver = true;
                 _state.MeId = "";
                 _state.Save();
             }
@@ -522,7 +529,7 @@ internal sealed class MountManager : IDisposable
 
         if (_provider?.IsConnected == true)
         {
-            if (connectionChanged)
+            if (startOver)
             {
                 // Different server or account: start the folder over.
                 await UnmountAsync();
@@ -530,13 +537,30 @@ internal sealed class MountManager : IDisposable
             }
             else
             {
-                if (old.LiveUpdates != updated.LiveUpdates) StartQuickChecks();
+                if (keyChanged) Log.Info("API key changed for the same account; keeping the folder");
+                if (keyChanged || old.LiveUpdates != updated.LiveUpdates) StartQuickChecks(); // new key for the live connection too
                 await RefreshAsync(force: contentChanged);
             }
         }
         else if (folderChanged && wasMounted || Settings.MountMode == MountMode.AppStart || State == MountState.NotConfigured)
         {
             await MountAsync();
+        }
+    }
+
+    /// <summary>True if the (new) key belongs to the account the folder was made for.</summary>
+    private async Task<bool> IsSameAccountAsync()
+    {
+        if (string.IsNullOrEmpty(_state.MeId) || !Settings.IsConfigured) return false;
+        try
+        {
+            var me = await EnsureClient().GetMeAsync();
+            return me.Id == _state.MeId;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not check which account the new API key belongs to", ex);
+            return false;
         }
     }
 

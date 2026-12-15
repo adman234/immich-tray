@@ -35,6 +35,9 @@ public sealed class LiveSocket : IDisposable
 
     public LiveState State { get; private set; } = LiveState.Off;
 
+    /// <summary>How long to wait before asking again after Immich refused the key.</summary>
+    public TimeSpan RefusedRetry { get; set; } = TimeSpan.FromMinutes(10);
+
     public LiveSocket(string apiBaseUrl, string apiKey)
     {
         // http://host:port/api -> ws://host:port/api/socket.io/?EIO=4&transport=websocket
@@ -66,6 +69,7 @@ public sealed class LiveSocket : IDisposable
     {
         var delay = TimeSpan.FromSeconds(5);
         var loggedDown = false;
+        var loggedRefused = false;
         while (!ct.IsCancellationRequested)
         {
             SetState(LiveState.Connecting);
@@ -84,9 +88,13 @@ public sealed class LiveSocket : IDisposable
 
             if (outcome == Outcome.Refused)
             {
-                Log.Info("Live updates: Immich refused this API key (it needs All access). Using 15-second checks instead.");
+                if (!loggedRefused)
+                    Log.Info("Live updates: Immich refused this API key (it needs All access). Using 15-second checks instead.");
+                loggedRefused = true;
                 SetState(LiveState.Refused);
-                return; // the key won't change by itself; settings changes make a new LiveSocket
+                // The key's permissions can be changed in Immich without changing the key, so ask again now and then.
+                try { await Task.Delay(RefusedRetry, ct).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
+                continue;
             }
             if (outcome == Outcome.WasConnected)
             {
