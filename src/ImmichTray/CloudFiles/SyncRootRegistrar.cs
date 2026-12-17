@@ -11,6 +11,12 @@ namespace ImmichTray.CloudFiles;
 /// </summary>
 internal static class SyncRootRegistrar
 {
+    /// <summary>
+    /// Full: a program that opens a photo waits until all of it is here. With Progressive, programs can
+    /// read a file while it is still arriving; Discord once uploaded a photo with zeros where parts were missing.
+    /// </summary>
+    private const StorageProviderHydrationPolicy DownloadPolicy = StorageProviderHydrationPolicy.Full;
+
     private const string SyncRootManagerKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager";
 
     /// <summary>Returns the folder our sync root is registered at, or null.</summary>
@@ -63,6 +69,43 @@ internal static class SyncRootRegistrar
         RegisterThumbnailProvider();
     }
 
+    /// <summary>
+    /// The policy a folder is registered with, or null. Asks the Cloud Files API directly:
+    /// StorageProviderSyncRootManager doesn't find some registered folders (seen under AppData).
+    /// </summary>
+    internal static unsafe StorageProviderHydrationPolicy? GetDownloadPolicy(string path)
+    {
+        const int size = 4096; // room for the provider name and identity that follow the fixed part
+        var buf = stackalloc byte[size];
+        var hr = Native.CfGetSyncRootInfoByPath(path, Native.CF_SYNC_ROOT_INFO_STANDARD, buf, size, out _);
+        if (hr < 0)
+        {
+            Log.Warn($"Could not read the sync root's download policy (0x{hr:X8})");
+            return null;
+        }
+        // CF_SYNC_ROOT_STANDARD_INFO: SyncRootFileId(8) HydrationPolicy.Primary(2) ... Same values as the WinRT enum.
+        return (StorageProviderHydrationPolicy)(*(ushort*)(buf + 8));
+    }
+
+    /// <summary>
+    /// Registers the folder again if an older version set it up with another download policy.
+    /// Windows updates the registration in place: files, downloads and pins stay as they are.
+    /// </summary>
+    public static async Task UpdateRegistrationAsync(string path)
+    {
+        try
+        {
+            if (GetDownloadPolicy(path) == DownloadPolicy) return;
+            Log.Info("The folder was registered with an older download policy; updating it");
+            await RegisterAsync(path);
+        }
+        catch (Exception ex)
+        {
+            // The folder still works with the old policy.
+            Log.Warn("Could not update the sync root registration", ex);
+        }
+    }
+
     public static async Task RegisterAsync(string path)
     {
         Directory.CreateDirectory(path);
@@ -73,7 +116,7 @@ internal static class SyncRootRegistrar
             Path = folder,
             DisplayNameResource = AppInfo.IsTestProfile ? $"Immich ({AppInfo.Profile})" : "Immich",
             IconResource = AppInfo.ExePath + ",0",
-            HydrationPolicy = StorageProviderHydrationPolicy.Progressive,
+            HydrationPolicy = DownloadPolicy,
             HydrationPolicyModifier = StorageProviderHydrationPolicyModifier.AutoDehydrationAllowed,
             PopulationPolicy = StorageProviderPopulationPolicy.Full,
             InSyncPolicy = StorageProviderInSyncPolicy.Default,

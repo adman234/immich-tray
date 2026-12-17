@@ -190,6 +190,7 @@ internal sealed class MountManager : IDisposable
             }
             else
             {
+                await SyncRootRegistrar.UpdateRegistrationAsync(path);
                 SyncRootRegistrar.RegisterThumbnailProvider();
             }
 

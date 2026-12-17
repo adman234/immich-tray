@@ -116,9 +116,7 @@ internal sealed class SyncProvider : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private unsafe static void OnCancelFetchData(CF_CALLBACK_INFO* info, byte* p)
     {
-        // CF_CALLBACK_PARAMETERS.Cancel.FetchData: FileOffset at 8, Length at 16.
-        var offset = *(long*)(p + 8);
-        var length = *(long*)(p + 16);
+        var (offset, length) = CallbackParams.CanceledRange((IntPtr)p);
         Guard(info, p, (s, r) => s.CancelFetchData(r, offset, length));
     }
 
