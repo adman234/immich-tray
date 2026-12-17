@@ -57,7 +57,7 @@ Other options: include videos, archived photos, and partner photos; show the vid
 
 ## Disk space
 
-Like OneDrive and Google Drive, "online-only" means the file isn't on your PC until something opens it. When you open a photo (or a program reads it, such as an editor, a copy, or a backup tool), Windows saves the full file inside the folder. There is no way to read a file from a cloud folder without Windows saving it.
+Like OneDrive and Google Drive, "online-only" means the file isn't on your PC until something opens it. When you open a photo (or a program reads it, such as an editor, a copy, or a backup tool), Windows saves the full file inside the folder. There is no way to read a file from a cloud folder without Windows saving it. The program waits until the whole file is here, so a large video only starts playing once it has fully downloaded.
 
 Downloaded photos are freed again (they stay in the folder as online-only and download again when opened):
 

@@ -96,8 +96,15 @@ internal static unsafe class Native
         public const int FetchData_RequiredLength = 24;
         public const int FetchData_OptionalFileOffset = 32;
         public const int FetchData_OptionalLength = 40;
+        // Cancel starts with its flags (at 8), so the canceled range comes after them.
+        public const int Cancel_FetchDataFileOffset = 16;
+        public const int Cancel_FetchDataLength = 24;
         public const int Rename_TargetPath = 16;
         public const int Delete_Flags = 8;
+
+        /// <summary>The range a CANCEL_FETCH_DATA callback is about.</summary>
+        public static (long Offset, long Length) CanceledRange(IntPtr parameters) =>
+            (Marshal.ReadInt64(parameters, Cancel_FetchDataFileOffset), Marshal.ReadInt64(parameters, Cancel_FetchDataLength));
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -217,6 +224,11 @@ internal static unsafe class Native
 
     [DllImport(Cld, ExactSpelling = true, CharSet = CharSet.Unicode)]
     public static extern int CfUnregisterSyncRoot(string syncRootPath);
+
+    [DllImport(Cld, ExactSpelling = true, CharSet = CharSet.Unicode)]
+    public static extern int CfGetSyncRootInfoByPath(string filePath, int infoClass, void* infoBuffer, uint infoBufferLength, out uint returnedLength);
+
+    public const int CF_SYNC_ROOT_INFO_STANDARD = 1;
 
     [DllImport(Cld, ExactSpelling = true, CharSet = CharSet.Unicode)]
     public static extern int CfOpenFileWithOplock(string filePath, uint flags, out IntPtr protectedHandle);
